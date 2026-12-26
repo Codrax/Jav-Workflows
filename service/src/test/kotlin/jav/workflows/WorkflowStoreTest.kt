@@ -45,6 +45,17 @@ class WorkflowStoreTest {
         assertFailsWith<IllegalArgumentException> { s.removeStep("A", 9) }
     }
 
+    // Owner: changing a workflow through the brain turned its device actions into words. A full save that sends a step
+    // back as the line it was shown keeps the step.
+    @Test fun setKeepsActionSteps() {
+        val s = WorkflowStore(tmp())
+        val play = Step("action", action = "media.key", device = "PC", args = mapOf("key" to "play"))
+        s.create("Music", listOf(Step(text = "Lock the screen"), play))
+        val w = s.set("Music", listOf(Step(text = "Check the volume"), Step(text = "2. ${play.describe()}"), Step(text = "Lock the screen")))
+        assertEquals(listOf("text", "action", "text"), w.steps.map { it.type })
+        assertEquals(play, w.steps[1])
+    }
+
     @Test fun handEditsAreRead() {
         val d = tmp()
         val s = WorkflowStore(d)
@@ -67,6 +78,12 @@ class WorkflowStoreTest {
         assertTrue(ex["text"]!!.jsonPrimitive.content.contains("Mute notifications"))
         assertFailsWith<ActionException> { call("get", buildJsonObject { put("name", "nope") }) }
         assertFailsWith<ActionException> { call("add_step", buildJsonObject { put("name", "Focus"); put("step", buildJsonObject { put("type", "if"); put("if", "x") }) }) }
+        // Import (owner): the exported text comes back as a new workflow; the taken name gets " (imported)".
+        val imp = call("import", buildJsonObject { put("text", ex["text"]!!.jsonPrimitive.content) })
+        assertEquals("Focus (imported)", imp["name"]!!.jsonPrimitive.content)
+        assertEquals(3, imp["steps"]!!.jsonArray.size)
+        assertEquals("Focus (imported 2)", call("import", buildJsonObject { put("text", ex["text"]!!.jsonPrimitive.content) })["name"]!!.jsonPrimitive.content)
+        assertEquals("Lines", call("import", buildJsonObject { put("text", "Lock the screen\nPlay music"); put("name", "Lines") })["name"]!!.jsonPrimitive.content)
         val list = call("list", JsonObject(emptyMap()))["workflows"] as JsonArray
         assertEquals("Focus", (list[0] as JsonObject)["name"]!!.jsonPrimitive.content)
     }

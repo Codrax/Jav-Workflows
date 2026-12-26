@@ -18,6 +18,7 @@ its actions through the proxy (`POST /clients/<uuid>/control`). Errors come back
 | `workflows.duplicate` | `name, to?` | as `get` (default name "<name> copy", then "copy 2"…) |
 | `workflows.delete` | `name` | `{deleted}` |
 | `workflows.export` | `name` | `{name, file, text}`: the JSON file's text |
+| `workflows.import` | `text` (an exported file's text, or steps one per line), `name`? | the new workflow; a taken name gets " (imported)", " (imported 2)" … |
 
 `steps`: a JSON list (or a string holding one), or lines of text ("1. Pause the music\n2. …"). A `step`:
 - a string → `{"type": "text", "text": …}`

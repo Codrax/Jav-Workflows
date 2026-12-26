@@ -67,6 +67,18 @@ class WorkflowCapability(private val store: WorkflowStore) :
         "rename" to act { a -> guard { full(store.rename(a.str("name"), a.str("to"))) } },
         "duplicate" to act { a -> guard { full(store.duplicate(a.str("name"), a.strOrNull("to"))) } },
         "delete" to act { a -> guard { result("deleted" to store.delete(a.str("name")).name) } },
+        // An exported file's text (or plain lines with a name): a new workflow; a taken name gets " (imported)".
+        "import" to act { a -> guard {
+            val text = a.str("text").trim()
+            val obj = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(text) as? JsonObject }.getOrNull()
+            val given = a.strOrNull("name")?.trim().orEmpty()
+            val name = given.ifEmpty { (obj?.get("name") as? JsonPrimitive)?.content?.trim().orEmpty() }
+                .ifEmpty { throw ActionException("the file has no workflow name: give one") }
+            val steps = if (obj != null) steps(obj["steps"] ?: throw ActionException("not a workflow file: no steps")) else steps(JsonPrimitive(text))
+            var n = name; var i = 0
+            while (store.find(n)?.name?.equals(n, true) == true) { i++; n = if (i == 1) "$name (imported)" else "$name (imported $i)" }
+            full(store.create(n, steps))
+        } },
         "export" to act { a ->
             val n = a.str("name")
             val w = store.find(n) ?: throw ActionException("no workflow called \"$n\"" + names())

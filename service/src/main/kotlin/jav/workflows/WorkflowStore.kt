@@ -87,7 +87,11 @@ class WorkflowStore(private val dir: File, private val clock: () -> Long = Syste
     @Synchronized fun set(name: String, steps: List<Step>): Workflow {
         val n = cleanName(name)
         val old = entryExact(n)
-        return write(old?.first, Workflow(old?.second?.name ?: n, steps, clock())).also { changed("saved \"${it.name}\" (${steps.size} steps)") }
+        // A step sent back as the line it was shown as ("run media.key {key: pause} on PC") stays the step it was (owner:
+        // the brain's full saves turned every device action into words).
+        val was = old?.second?.steps.orEmpty().associateBy { it.describe().lowercase() }
+        val kept = steps.map { s -> if (s.type == "text") was[s.text.replace(Regex("""^\d+\.\s*"""), "").trim().lowercase()] ?: s else s }
+        return write(old?.first, Workflow(old?.second?.name ?: n, kept, clock())).also { changed("saved \"${it.name}\" (${steps.size} steps)") }
     }
 
     @Synchronized fun addStep(name: String, step: Step, at: Int? = null): Workflow {

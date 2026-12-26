@@ -7,7 +7,7 @@ brain. Architecture: `../CLAUDE.md`. Actions: **PROTOCOL.md**. Built like Jav-Kn
 ```
 service/src/main/kotlin/jav/workflows/
   WorkflowStore.kt         data_workflows/<name>.json, one per workflow (hand-editable, re-read when changed); Step, Workflow
-  WorkflowCapability.kt    the `workflows` capability (list, get, run, create, set, *_step, rename, duplicate, delete, export)
+  WorkflowCapability.kt    the `workflows` capability (list, get, run, create, set, *_step, rename, duplicate, delete, export, import)
   WorkflowsDebugScreen.kt  debug UI (DebugTabs from Jav-DCM)
   Main.kt                  CLI: --dir, --proxy <url>, --listen, --name, --pairing, --update, --version (+ --debug-ui in dev)
 ```
@@ -26,5 +26,8 @@ Depends on `../Jav-DCM` (includeBuild): it links to the proxy like a device (Dcm
 - Names are unique ignoring case; lookups take a close name when only one workflow matches.
 - Javy's Workflows screen edits them with workflows.set; the brain uses the rest (owner: run, create, modify, rename,
   duplicate, delete, export by voice). Export returns the file's text; the brain saves it on a device.
+  Import takes a file's text (the brain reads the file on a device; Javy's Import button picks one).
+- A full save (`set`) keeps a step sent back as the line it was shown as ("run media.key {key: pause} on PC") as that
+  step (owner: the brain's whole rewrites turned every device action into words).
 - Release (like Jav-DCM / Jav-Knowledge): `:service:createDistributable`, tar as `jav-workflows-<v>-linux-x64.tar.gz`,
   `gh release create v<v>` (owner's OK each time). `JAV_VERSION` in service/build.gradle.kts.
