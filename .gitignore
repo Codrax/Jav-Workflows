@@ -1,0 +1,26 @@
+.gradle/
+build/
+.kotlin/
+.idea/
+*.iml
+local.properties
+.DS_Store
+# Identity (uuid + pairing key, TLS key) and the owner's workflows: private, never commit.
+workflows.conf
+*.p12
+data_workflows/
+workflow-changes.log
+
+# Logs and temp data (never committed)
+*.log
+hs_err_pid*.log
+replay_pid*.log
+*.part
+*.tmp
+*.temp
+*.swp
+*~
+tmp/
+temp/
+.cache/
+cache/

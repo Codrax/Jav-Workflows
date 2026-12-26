@@ -1,0 +1,106 @@
+package jav.workflows
+
+import jav.dcm.ActionException
+import jav.dcm.Capability
+import jav.dcm.act
+import jav.dcm.result
+import jav.dcm.str
+import jav.dcm.strOrNull
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.intOrNull
+
+/**
+ * What the proxy (and through it the brains and Javy's editor) can ask (PROTOCOL.md):
+ *   workflows.list                          → names and step counts
+ *   workflows.get {name}                    → one workflow: its steps as data and as lines ("lines") for the brain
+ *   workflows.run {name}                    → the same, logged as a run: the brain then does the lines in order
+ *   workflows.create {name, steps}          → steps: a JSON list (strings = text steps, objects = typed steps) or lines of text
+ *   workflows.set {name, steps}             → replace all steps (creates it if missing; the app's editor)
+ *   workflows.add_step {name, step, at?}    → one step, at a 1-based position (default: the end)
+ *   workflows.change_step {name, number, step}
+ *   workflows.remove_step {name, number}
+ *   workflows.move_step {name, from, to}
+ *   workflows.rename {name, to}
+ *   workflows.duplicate {name, to?}         → "<name> copy" when no new name is given
+ *   workflows.delete {name}
+ *   workflows.export {name}                 → {file name, text}: the brain saves it with filesystem.create on a device
+ */
+class WorkflowCapability(private val store: WorkflowStore) :
+    Capability("workflows", "Workflows", "The owner's named step-by-step routines, run by Jav on request") {
+    private val json = Json { encodeDefaults = false }
+
+    private fun summary(w: Workflow): JsonObject = result("name" to w.name, "steps" to w.steps.size)
+    private fun full(w: Workflow): JsonObject = result(
+        "name" to w.name,
+        "steps" to json.encodeToJsonElement(w.steps),
+        "lines" to w.steps.mapIndexed { i, s -> "${i + 1}. ${s.describe()}" },
+        "updatedAt" to w.updatedAt,
+    )
+
+    private fun <T> guard(f: () -> T): T = try { f() } catch (e: IllegalArgumentException) { throw ActionException(e.message ?: "bad request") }
+
+    override val actions = mapOf(
+        "list" to act { _ -> result("workflows" to store.all().map(::summary)) },
+        "get" to act { a ->
+            val n = a.str("name")
+            full(store.find(n) ?: throw ActionException("no workflow called \"$n\"" + names()))
+        },
+        "run" to act { a ->
+            val n = a.str("name")
+            val w = store.find(n) ?: throw ActionException("no workflow called \"$n\"" + names())
+            if (w.steps.isEmpty()) throw ActionException("\"${w.name}\" has no steps yet")
+            store.changed("run \"${w.name}\"")
+            full(w)
+        },
+        "create" to act { a -> guard { full(store.create(a.str("name"), steps(a["steps"]))) } },
+        "set" to act { a -> guard { full(store.set(a.str("name"), steps(a["steps"]))) } },
+        "add_step" to act { a -> guard { full(store.addStep(a.str("name"), step(a["step"]), a.int("at"))) } },
+        "change_step" to act { a -> guard { full(store.changeStep(a.str("name"), a.need("number"), step(a["step"]))) } },
+        "remove_step" to act { a -> guard { full(store.removeStep(a.str("name"), a.need("number"))) } },
+        "move_step" to act { a -> guard { full(store.moveStep(a.str("name"), a.need("from"), a.need("to"))) } },
+        "rename" to act { a -> guard { full(store.rename(a.str("name"), a.str("to"))) } },
+        "duplicate" to act { a -> guard { full(store.duplicate(a.str("name"), a.strOrNull("to"))) } },
+        "delete" to act { a -> guard { result("deleted" to store.delete(a.str("name")).name) } },
+        "export" to act { a ->
+            val n = a.str("name")
+            val w = store.find(n) ?: throw ActionException("no workflow called \"$n\"" + names())
+            result("name" to w.name, "file" to WorkflowStore.fileName(w.name), "text" to store.toJson(w) + "\n")
+        },
+    )
+
+    private fun names() = store.all().takeIf { it.isNotEmpty() }?.let { " (there are: ${it.joinToString { w -> w.name }})" }.orEmpty()
+
+    private fun JsonObject.int(k: String): Int? = (this[k] as? JsonPrimitive)?.let { it.intOrNull ?: it.content.trim().toIntOrNull() }
+    private fun JsonObject.need(k: String): Int = int(k) ?: throw ActionException("missing number \"$k\"")
+
+    companion object {
+        /** A step: a JSON object, a JSON string, or text that holds JSON (models write it either way). */
+        fun step(e: JsonElement?): Step {
+            e ?: throw ActionException("missing argument \"step\"")
+            val parsed = (e as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.takeIf { it.startsWith("{") }
+                ?.let { runCatching { Json.parseToJsonElement(it) }.getOrNull() } ?: e
+            return try { Step.from(parsed) } catch (x: IllegalArgumentException) { throw ActionException(x.message ?: "bad step") }
+        }
+
+        /** Steps: a JSON list, a string holding one, or lines of text ("1. Pause the music\n2. …"). */
+        fun steps(e: JsonElement?): List<Step> {
+            e ?: return emptyList()
+            val list: List<JsonElement> = when {
+                e is JsonArray -> e
+                e is JsonPrimitive -> {
+                    val t = e.content.trim()
+                    if (t.startsWith("[")) (runCatching { Json.parseToJsonElement(t) }.getOrNull() as? JsonArray) ?: throw ActionException("steps: not a JSON list")
+                    else t.lines().map { it.trim().replace(Regex("""^(\d+[.)]|[-*•])\s*"""), "") }.filter { it.isNotEmpty() }.map(::JsonPrimitive)
+                }
+                else -> listOf(e)
+            }
+            return list.map(::step)
+        }
+    }
+}

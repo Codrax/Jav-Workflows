@@ -1,0 +1,30 @@
+# Jav-Workflows
+
+Part of **Jav** ("YOU-DEVICE"). The owner's workflows: named, step-by-step routines ("run workflow morning"), kept for every
+brain. Architecture: `../CLAUDE.md`. Actions: **PROTOCOL.md**. Built like Jav-Knowledge (owner: "a new server like knowledge").
+
+## Layout
+```
+service/src/main/kotlin/jav/workflows/
+  WorkflowStore.kt         data_workflows/<name>.json, one per workflow (hand-editable, re-read when changed); Step, Workflow
+  WorkflowCapability.kt    the `workflows` capability (list, get, run, create, set, *_step, rename, duplicate, delete, export)
+  WorkflowsDebugScreen.kt  debug UI (DebugTabs from Jav-DCM)
+  Main.kt                  CLI: --dir, --proxy <url>, --listen, --name, --pairing, --update, --version (+ --debug-ui in dev)
+```
+Depends on `../Jav-DCM` (includeBuild): it links to the proxy like a device (DcmEngine, platform `workflows`).
+
+## Commands
+```bash
+./gradlew :service:test   |   ./gradlew :service:runDebug
+```
+
+## Decisions
+- Files in the folder it runs from (owner, like the proxy and the knowledge server): workflows.conf, workflows-tls.p12,
+  data_workflows/ (+ workflow-changes.log). All private: gitignored, never commit.
+- A step (owner): `text` (natural words), `action` (machine: action + device + args; device "" = the one the owner asks
+  on), or `if` (`if` condition + `then`, both words). Order matters; the brain carries them out (Jav-Brain: workflows.run).
+- Names are unique ignoring case; lookups take a close name when only one workflow matches.
+- Javy's Workflows screen edits them with workflows.set; the brain uses the rest (owner: run, create, modify, rename,
+  duplicate, delete, export by voice). Export returns the file's text; the brain saves it on a device.
+- Release (like Jav-DCM / Jav-Knowledge): `:service:createDistributable`, tar as `jav-workflows-<v>-linux-x64.tar.gz`,
+  `gh release create v<v>` (owner's OK each time). `JAV_VERSION` in service/build.gradle.kts.

@@ -1,0 +1,194 @@
+package jav.workflows
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.io.File
+
+/**
+ * One line of a workflow (owner): what to do, in order.
+ *   text   — said the owner's way ("Turn the volume down", "Wait until the song ends")
+ *   action — a device action as data: [action] ("media.key"), [device] ("" = the device the owner asks on), [args]
+ *   if     — [condition] and [then], both in words ("the PC is locked" / "skip to step 5")
+ */
+@Serializable
+data class Step(
+    val type: String = "text",
+    val text: String = "",
+    val action: String = "",
+    val device: String = "",
+    val args: Map<String, String> = emptyMap(),
+    @SerialName("if") val condition: String = "",
+    val then: String = "",
+) {
+    /** The line as the brain follows it. */
+    fun describe(): String = when (type) {
+        "action" -> "run $action" + (if (args.isEmpty()) "" else " " + args.entries.joinToString(", ", "{", "}") { "${it.key}: ${it.value}" }) +
+            " on " + device.ifBlank { "the device the owner is talking on" }
+        "if" -> "IF $condition THEN $then"
+        else -> text
+    }
+
+    companion object {
+        /** A step from the brain or the app: a plain string is a text step; an object has type + its fields. */
+        fun from(e: JsonElement): Step {
+            if (e is JsonPrimitive) return Step(text = e.content.trim()).also { require(it.text.isNotEmpty()) { "an empty step" } }
+            val o = e.jsonObject
+            fun s(k: String) = (o[k] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            val type = s("type").lowercase().ifEmpty { if (s("action").isNotEmpty()) "action" else if (s("if").isNotEmpty() || s("condition").isNotEmpty()) "if" else "text" }
+            val args = (o["args"] as? JsonObject)?.mapValues { (_, v) -> (v as? JsonPrimitive)?.contentOrNull ?: v.toString() }.orEmpty()
+            val step = when (type) {
+                "action" -> Step("action", action = s("action"), device = s("device"), args = args)
+                "if" -> Step("if", condition = s("if").ifEmpty { s("condition") }, then = s("then"))
+                else -> Step("text", text = s("text"))
+            }
+            when (step.type) {
+                "action" -> require(Regex("""[a-z0-9-]+\.[a-z0-9_-]+""").matches(step.action)) { "an action step needs an action like media.key" }
+                "if" -> require(step.condition.isNotEmpty() && step.then.isNotEmpty()) { "an IF step needs a condition and a THEN" }
+                else -> require(step.text.isNotEmpty()) { "an empty step" }
+            }
+            return step
+        }
+    }
+}
+
+@Serializable
+data class Workflow(val name: String, val steps: List<Step> = emptyList(), val updatedAt: Long = 0)
+
+/**
+ * The owner's workflows: `data_workflows/<name>.json`, one file each, hand-editable (re-read when changed). Names are
+ * unique ignoring case; lookups accept a close name ("morning" finds "Morning routine") when only one matches.
+ */
+class WorkflowStore(private val dir: File, private val clock: () -> Long = System::currentTimeMillis, val changed: (String) -> Unit = {}) {
+    private val json = Json { prettyPrint = true; ignoreUnknownKeys = true; encodeDefaults = false }
+    private var cache: List<Pair<File, Workflow>> = emptyList()
+    private var stamp = ""
+
+    init { dir.mkdirs() }
+
+    @Synchronized fun all(): List<Workflow> = load().map { it.second }.sortedBy { it.name.lowercase() }
+
+    /** The workflow called [name] (exact, ignoring case), else the only one whose name contains it. */
+    @Synchronized fun find(name: String): Workflow? = entry(name)?.second
+
+    @Synchronized fun create(name: String, steps: List<Step>): Workflow {
+        val n = cleanName(name)
+        require(entryExact(n) == null) { "there's already a workflow called \"${entryExact(n)!!.second.name}\"" }
+        return write(null, Workflow(n, steps, clock())).also { changed("created \"$n\" (${steps.size} steps)") }
+    }
+
+    /** Replaces the steps (and creates it if it doesn't exist): the app's editor saves this way. */
+    @Synchronized fun set(name: String, steps: List<Step>): Workflow {
+        val n = cleanName(name)
+        val old = entryExact(n)
+        return write(old?.first, Workflow(old?.second?.name ?: n, steps, clock())).also { changed("saved \"${it.name}\" (${steps.size} steps)") }
+    }
+
+    @Synchronized fun addStep(name: String, step: Step, at: Int? = null): Workflow {
+        val (f, w) = need(name)
+        val i = ((at ?: (w.steps.size + 1)) - 1).coerceIn(0, w.steps.size)
+        return write(f, w.copy(steps = w.steps.toMutableList().apply { add(i, step) }, updatedAt = clock())).also { changed("\"${w.name}\": step ${i + 1} added") }
+    }
+
+    @Synchronized fun changeStep(name: String, number: Int, step: Step): Workflow {
+        val (f, w) = need(name)
+        require(number in 1..w.steps.size) { "\"${w.name}\" has steps 1 to ${w.steps.size}" }
+        return write(f, w.copy(steps = w.steps.toMutableList().apply { set(number - 1, step) }, updatedAt = clock())).also { changed("\"${w.name}\": step $number changed") }
+    }
+
+    @Synchronized fun removeStep(name: String, number: Int): Workflow {
+        val (f, w) = need(name)
+        require(number in 1..w.steps.size) { "\"${w.name}\" has steps 1 to ${w.steps.size}" }
+        return write(f, w.copy(steps = w.steps.toMutableList().apply { removeAt(number - 1) }, updatedAt = clock())).also { changed("\"${w.name}\": step $number removed") }
+    }
+
+    @Synchronized fun moveStep(name: String, from: Int, to: Int): Workflow {
+        val (f, w) = need(name)
+        require(from in 1..w.steps.size && to in 1..w.steps.size) { "\"${w.name}\" has steps 1 to ${w.steps.size}" }
+        val steps = w.steps.toMutableList().apply { add(to - 1, removeAt(from - 1)) }
+        return write(f, w.copy(steps = steps, updatedAt = clock())).also { changed("\"${w.name}\": step $from moved to $to") }
+    }
+
+    @Synchronized fun rename(name: String, to: String): Workflow {
+        val (f, w) = need(name)
+        val n = cleanName(to)
+        entryExact(n)?.let { require(it.first == f) { "there's already a workflow called \"${it.second.name}\"" } }
+        return write(f, w.copy(name = n, updatedAt = clock())).also { changed("renamed \"${w.name}\" to \"$n\"") }
+    }
+
+    @Synchronized fun duplicate(name: String, to: String? = null): Workflow {
+        val (_, w) = need(name)
+        val n = to?.takeIf { it.isNotBlank() }?.let(::cleanName) ?: generateSequence(2) { it + 1 }
+            .map { if (it == 2) "${w.name} copy" else "${w.name} copy $it" }.first { entryExact(it) == null }
+        require(entryExact(n) == null) { "there's already a workflow called \"${entryExact(n)!!.second.name}\"" }
+        return write(null, Workflow(n, w.steps, clock())).also { changed("duplicated \"${w.name}\" as \"$n\"") }
+    }
+
+    @Synchronized fun delete(name: String): Workflow {
+        val (f, w) = need(name)
+        f.delete(); stamp = ""
+        changed("deleted \"${w.name}\"")
+        return w
+    }
+
+    /** The file's text: what export writes (the same as data_workflows/<name>.json). */
+    fun toJson(w: Workflow): String = json.encodeToString(Workflow.serializer(), w)
+
+    // ---- files
+
+    private fun need(name: String) = entry(name) ?: throw IllegalArgumentException(
+        "no workflow called \"$name\"" + all().takeIf { it.isNotEmpty() }?.let { " (there are: ${it.joinToString { w -> w.name }})" }.orEmpty())
+
+    private fun entryExact(name: String) = load().firstOrNull { it.second.name.equals(name.trim(), true) }
+
+    private fun entry(name: String): Pair<File, Workflow>? {
+        val q = name.trim().removePrefix("workflow ").removeSuffix(" workflow").trim()
+        if (q.isEmpty()) return null
+        entryExact(q)?.let { return it }
+        fun norm(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
+        val close = load().filter { norm(it.second.name).contains(norm(q)) || norm(q).contains(norm(it.second.name)) }
+        return close.singleOrNull()
+    }
+
+    private fun load(): List<Pair<File, Workflow>> {
+        val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".json") }.orEmpty().sortedBy { it.name }
+        val now = files.joinToString("|") { "${it.name}:${it.lastModified()}:${it.length()}" }
+        if (now == stamp) return cache
+        cache = files.mapNotNull { f ->
+            runCatching { f to json.decodeFromString(Workflow.serializer(), f.readText()).let { w -> if (w.name.isBlank()) w.copy(name = f.nameWithoutExtension) else w } }
+                .onFailure { changed("can't read ${f.name}: ${it.message}") }.getOrNull()
+        }
+        stamp = now
+        return cache
+    }
+
+    private fun write(old: File?, w: Workflow): Workflow {
+        val target = File(dir, fileName(w.name))
+        val tmp = File(dir, target.name + ".tmp")
+        tmp.writeText(json.encodeToString(Workflow.serializer(), w) + "\n")
+        java.nio.file.Files.move(tmp.toPath(), target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        if (old != null && old.canonicalFile != target.canonicalFile) old.delete()
+        stamp = ""
+        return w
+    }
+
+    companion object {
+        fun cleanName(name: String): String {
+            val n = name.replace(Regex("""[\r\n\t]"""), " ").replace(Regex("""\s+"""), " ").trim()
+                .removeSuffix(" workflow").removePrefix("workflow ").trim()
+            require(n.isNotEmpty()) { "a workflow needs a name" }
+            require(n.length <= 80) { "a name of at most 80 characters" }
+            return n
+        }
+
+        /** "Morning routine" → "morning-routine.json" (letters and digits of any language kept). */
+        fun fileName(name: String): String =
+            name.lowercase().map { if (it.isLetterOrDigit()) it else '-' }.joinToString("").replace(Regex("-+"), "-").trim('-').ifEmpty { "workflow" } + ".json"
+    }
+}
