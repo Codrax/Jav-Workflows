@@ -56,6 +56,16 @@ class WorkflowStoreTest {
         assertEquals(play, w.steps[1])
     }
 
+    @Test fun changesNeedTheName() {
+        val s = WorkflowStore(tmp())
+        s.create("Wake PC", listOf(Step(text = "a")))
+        assertFailsWith<IllegalArgumentException> { s.delete("Wake PC2") }
+        assertEquals("Wake PC", s.find("run wake pc please")!!.name, "run / get still take extra words")
+        assertEquals("Wake PC", s.delete("wake").name)
+        assertTrue(s.all().isEmpty(), "the last one is gone at once (owner)")
+        assertNull(s.find("Wake PC"))
+    }
+
     @Test fun handEditsAreRead() {
         val d = tmp()
         val s = WorkflowStore(d)

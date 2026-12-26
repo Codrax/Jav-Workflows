@@ -68,14 +68,15 @@ data class Workflow(val name: String, val steps: List<Step> = emptyList(), val u
 class WorkflowStore(private val dir: File, private val clock: () -> Long = System::currentTimeMillis, val changed: (String) -> Unit = {}) {
     private val json = Json { prettyPrint = true; ignoreUnknownKeys = true; encodeDefaults = false }
     private var cache: List<Pair<File, Workflow>> = emptyList()
-    private var stamp = ""
+    // null = read again. Not "": an empty folder stamps "" too, so deleting the last workflow kept it cached (owner).
+    private var stamp: String? = null
 
     init { dir.mkdirs() }
 
     @Synchronized fun all(): List<Workflow> = load().map { it.second }.sortedBy { it.name.lowercase() }
 
     /** The workflow called [name] (exact, ignoring case), else the only one whose name contains it. */
-    @Synchronized fun find(name: String): Workflow? = entry(name)?.second
+    @Synchronized fun find(name: String): Workflow? = entry(name, loose = true)?.second
 
     @Synchronized fun create(name: String, steps: List<Step>): Workflow {
         val n = cleanName(name)
@@ -136,7 +137,7 @@ class WorkflowStore(private val dir: File, private val clock: () -> Long = Syste
 
     @Synchronized fun delete(name: String): Workflow {
         val (f, w) = need(name)
-        f.delete(); stamp = ""
+        f.delete(); stamp = null
         changed("deleted \"${w.name}\"")
         return w
     }
@@ -151,12 +152,14 @@ class WorkflowStore(private val dir: File, private val clock: () -> Long = Syste
 
     private fun entryExact(name: String) = load().firstOrNull { it.second.name.equals(name.trim(), true) }
 
-    private fun entry(name: String): Pair<File, Workflow>? {
+    /** [loose] (run, get): the name may also come with extra words ("wake pc please"). Changes take the name or a part
+     *  of it only (owner's log: a second "delete Wake PC2" would have matched "Wake PC", as "wakepc2" holds "wakepc"). */
+    private fun entry(name: String, loose: Boolean = false): Pair<File, Workflow>? {
         val q = name.trim().removePrefix("workflow ").removeSuffix(" workflow").trim()
         if (q.isEmpty()) return null
         entryExact(q)?.let { return it }
         fun norm(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
-        val close = load().filter { norm(it.second.name).contains(norm(q)) || norm(q).contains(norm(it.second.name)) }
+        val close = load().filter { norm(it.second.name).contains(norm(q)) || (loose && norm(q).contains(norm(it.second.name))) }
         return close.singleOrNull()
     }
 
@@ -178,7 +181,7 @@ class WorkflowStore(private val dir: File, private val clock: () -> Long = Syste
         tmp.writeText(json.encodeToString(Workflow.serializer(), w) + "\n")
         java.nio.file.Files.move(tmp.toPath(), target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
         if (old != null && old.canonicalFile != target.canonicalFile) old.delete()
-        stamp = ""
+        stamp = null
         return w
     }
 
