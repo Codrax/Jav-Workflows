@@ -200,7 +200,7 @@ class WorkflowStore(private val dir: File, private val clock: () -> Long = Syste
         val q = name.trim().removePrefix("workflow ").removeSuffix(" workflow").trim()
         if (q.isEmpty()) return null
         entryExact(q)?.let { return it }
-        fun norm(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
+        fun norm(s: String) = jav.dcm.SearchText.key(s)   // case, spaces, symbols, accents, "&" / "and" don't matter (owner)
         val close = load().filter { norm(it.second.name).contains(norm(q)) || (loose && norm(q).contains(norm(it.second.name))) }
         return close.singleOrNull()
     }
