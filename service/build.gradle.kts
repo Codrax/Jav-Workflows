@@ -10,7 +10,7 @@ plugins {
 kotlin { jvmToolchain(21) }
 
 /** The release version: --version, --update compares it with GitHub's latest (tag v<this>). */
-val JAV_VERSION = "0.1.2"
+val JAV_VERSION = "0.1.3"
 
 dependencies {
     implementation("jav.dcm:core")       // link (TLS, auth, frames) + DcmEngine + Capability + Ini
