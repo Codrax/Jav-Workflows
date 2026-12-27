@@ -58,8 +58,20 @@ data class Step(
     }
 }
 
+/**
+ * When a workflow runs by itself (owner: "auto run … at times"): a five-field cron expression ("0 8 * * 1-5"), made from
+ * the owner's words or Javy's schedule editor by the brain / app; [enabled] switches it on and off.
+ */
 @Serializable
-data class Workflow(val name: String, val steps: List<Step> = emptyList(), val updatedAt: Long = 0)
+data class AutoRun(val cron: String = "", val enabled: Boolean = false)
+
+/**
+ * [devices]: the Javs (proxy uuids) that run it, by hand or by its schedule (owner: "pick on which AI devices the
+ * workflow is auto run … jav will only run that workflow if the device matches"); empty = any Jav, and none by schedule.
+ */
+@Serializable
+data class Workflow(val name: String, val steps: List<Step> = emptyList(), val updatedAt: Long = 0,
+                    val devices: List<String> = emptyList(), val auto: AutoRun? = null)
 
 /**
  * The owner's workflows: `data_workflows/<name>.json`, one file each, hand-editable (re-read when changed). Names are
@@ -85,14 +97,36 @@ class WorkflowStore(private val dir: File, private val clock: () -> Long = Syste
     }
 
     /** Replaces the steps (and creates it if it doesn't exist): the app's editor saves this way. */
-    @Synchronized fun set(name: String, steps: List<Step>): Workflow {
+    @Synchronized fun set(name: String, steps: List<Step>, devices: List<String>? = null, auto: AutoRun? = null): Workflow {
         val n = cleanName(name)
         val old = entryExact(n)
         // A step sent back as the line it was shown as ("run media.key {key: pause} on PC") stays the step it was (owner:
         // the brain's full saves turned every device action into words).
         val was = old?.second?.steps.orEmpty().associateBy { it.describe().lowercase() }
         val kept = steps.map { s -> if (s.type == "text") was[s.text.replace(Regex("""^\d+\.\s*"""), "").trim().lowercase()] ?: s else s }
-        return write(old?.first, Workflow(old?.second?.name ?: n, kept, clock())).also { changed("saved \"${it.name}\" (${steps.size} steps)") }
+        val base = old?.second ?: Workflow(n)
+        return write(old?.first, base.copy(steps = kept, updatedAt = clock(), devices = devices ?: base.devices, auto = auto ?: base.auto))
+            .also { changed("saved \"${it.name}\" (${steps.size} steps)") }
+    }
+
+    /** The schedule: [cron] "" (and no [enabled]) = none. Switched on unless [enabled] says otherwise. */
+    @Synchronized fun schedule(name: String, cron: String, enabled: Boolean?): Workflow {
+        val (f, w) = need(name)
+        val c = cron.trim()
+        require(c.isEmpty() || CRON.matches(c)) { "not a schedule: \"$cron\" (five cron fields, e.g. 0 8 * * 1-5)" }
+        // "" alone removes it; "" with enabled on / off switches the time it has.
+        val auto = if (c.isEmpty() && enabled == null) null else AutoRun(c.ifEmpty { w.auto?.cron.orEmpty() }, enabled ?: true)
+        require(auto == null || auto.cron.isNotEmpty()) { "\"${w.name}\" has no schedule yet: give one" }
+        return write(f, w.copy(auto = auto, updatedAt = clock())).also {
+            changed("\"${w.name}\": " + (auto?.let { a -> "runs at \"${a.cron}\"" + if (a.enabled) "" else " (off)" } ?: "no schedule"))
+        }
+    }
+
+    /** The Javs (uuids) that run it; empty = any. */
+    @Synchronized fun devices(name: String, uuids: List<String>): Workflow {
+        val (f, w) = need(name)
+        val list = uuids.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        return write(f, w.copy(devices = list, updatedAt = clock())).also { changed("\"${w.name}\": runs on " + if (list.isEmpty()) "any Jav" else "${list.size} Jav(s)") }
     }
 
     @Synchronized fun addStep(name: String, step: Step, at: Int? = null): Workflow {
@@ -132,7 +166,8 @@ class WorkflowStore(private val dir: File, private val clock: () -> Long = Syste
         val n = to?.takeIf { it.isNotBlank() }?.let(::cleanName) ?: generateSequence(2) { it + 1 }
             .map { if (it == 2) "${w.name} copy" else "${w.name} copy $it" }.first { entryExact(it) == null }
         require(entryExact(n) == null) { "there's already a workflow called \"${entryExact(n)!!.second.name}\"" }
-        return write(null, Workflow(n, w.steps, clock())).also { changed("duplicated \"${w.name}\" as \"$n\"") }
+        // The copy keeps its Javs and schedule, switched off (it would run twice otherwise).
+        return write(null, Workflow(n, w.steps, clock(), w.devices, w.auto?.copy(enabled = false))).also { changed("duplicated \"${w.name}\" as \"$n\"") }
     }
 
     @Synchronized fun delete(name: String): Workflow {
@@ -186,6 +221,9 @@ class WorkflowStore(private val dir: File, private val clock: () -> Long = Syste
     }
 
     companion object {
+        /** Five cron fields: digits, names, * , - / only (the brain checks the rest). */
+        val CRON = Regex("""^\s*[\w*,/-]+(\s+[\w*,/-]+){4}\s*$""")
+
         fun cleanName(name: String): String {
             val n = name.replace(Regex("""[\r\n\t]"""), " ").replace(Regex("""\s+"""), " ").trim()
                 .removeSuffix(" workflow").removePrefix("workflow ").trim()

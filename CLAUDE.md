@@ -29,5 +29,7 @@ Depends on `../Jav-DCM` (includeBuild): it links to the proxy like a device (Dcm
   Import takes a file's text (the brain reads the file on a device; Javy's Import button picks one).
 - A full save (`set`) keeps a step sent back as the line it was shown as ("run media.key {key: pause} on PC") as that
   step (owner: the brain's whole rewrites turned every device action into words).
+- Auto-run (owner): `auto {cron, enabled}` + `devices` (uuids of the Javs that run it, by hand or schedule; empty = any by
+  hand, none by schedule); the brains check every minute (Jav-Brain `Cron`, `Supervisor` schedule tick).
 - Release (like Jav-DCM / Jav-Knowledge): `:service:createDistributable`, tar as `jav-workflows-<v>-linux-x64.tar.gz`,
   `gh release create v<v>` (owner's OK each time). `JAV_VERSION` in service/build.gradle.kts.

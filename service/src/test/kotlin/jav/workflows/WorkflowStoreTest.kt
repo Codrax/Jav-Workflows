@@ -36,6 +36,25 @@ class WorkflowStoreTest {
         assertNull(s.find("wake"), "two match: none")
     }
 
+    @Test fun scheduleAndDevices() {
+        val s = WorkflowStore(tmp())
+        s.create("Morning", listOf(Step(text = "Say good morning")))
+        s.schedule("Morning", "0 8 * * 1-5", null)
+        s.devices("Morning", listOf("u-pc", "u-phone"))
+        s.addStep("Morning", Step(text = "Read the weather"))
+        s.set("Morning", listOf(Step(text = "Only this")))
+        val w = s.find("Morning")!!
+        assertEquals(AutoRun("0 8 * * 1-5", true), w.auto, "set and step edits keep the schedule")
+        assertEquals(listOf("u-pc", "u-phone"), w.devices)
+        s.schedule("Morning", "", false)
+        assertEquals(AutoRun("0 8 * * 1-5", false), s.find("Morning")!!.auto, "off keeps the time")
+        assertFailsWith<IllegalArgumentException> { s.schedule("Morning", "every day", true) }
+        assertEquals(false, s.duplicate("Morning").auto?.enabled, "a copy starts switched off")
+        val list = runBlocking { WorkflowCapability(s).actions.getValue("list")(JsonObject(emptyMap())) }
+        val first = list["workflows"]!!.jsonArray.first() as JsonObject
+        assertEquals(JsonPrimitive("0 8 * * 1-5"), (first["auto"] as JsonObject)["cron"])
+    }
+
     @Test fun steps() {
         val s = WorkflowStore(tmp())
         s.create("A", listOf(Step(text = "one"), Step(text = "two"), Step(text = "three")))

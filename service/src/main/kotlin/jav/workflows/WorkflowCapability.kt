@@ -30,18 +30,33 @@ import kotlinx.serialization.json.intOrNull
  *   workflows.duplicate {name, to?}         → "<name> copy" when no new name is given
  *   workflows.delete {name}
  *   workflows.export {name}                 → {file name, text}: the brain saves it with filesystem.create on a device
+ *   workflows.schedule {name, cron, enabled?} → runs by itself at the cron time ("" = no schedule); enabled false = kept, off
+ *   workflows.devices {name, devices}       → the Javs (uuids) that run it; empty = any
+ * Every workflow carries `devices` and `auto` {cron, enabled}: the brains check the schedules every minute.
  */
 class WorkflowCapability(private val store: WorkflowStore) :
     Capability("workflows", "Workflows", "The owner's named step-by-step routines, run by Jav on request") {
     private val json = Json { encodeDefaults = false }
 
-    private fun summary(w: Workflow): JsonObject = result("name" to w.name, "steps" to w.steps.size)
-    private fun full(w: Workflow): JsonObject = result(
+    private fun extras(w: Workflow): List<Pair<String, Any?>> = listOf(
+        "devices" to w.devices,
+        "auto" to w.auto?.let { a -> result("cron" to a.cron, "enabled" to a.enabled) },
+    )
+    private fun summary(w: Workflow): JsonObject = result(*(listOf<Pair<String, Any?>>("name" to w.name, "steps" to w.steps.size) + extras(w)).toTypedArray())
+    private fun full(w: Workflow): JsonObject = result(*(listOf<Pair<String, Any?>>(
         "name" to w.name,
         "steps" to json.encodeToJsonElement(w.steps),
         "lines" to w.steps.mapIndexed { i, s -> "${i + 1}. ${s.describe()}" },
         "updatedAt" to w.updatedAt,
-    )
+    ) + extras(w)).toTypedArray())
+
+    /** A list of uuids: a JSON list, or one string with commas. */
+    private fun uuids(e: JsonElement?): List<String> = when (e) {
+        null -> emptyList()
+        is JsonArray -> e.mapNotNull { (it as? JsonPrimitive)?.content }
+        is JsonPrimitive -> e.content.split(',', ' ').map { it.trim() }.filter { it.isNotEmpty() && it.lowercase() !in setOf("any", "all", "none") }
+        else -> emptyList()
+    }
 
     private fun <T> guard(f: () -> T): T = try { f() } catch (e: IllegalArgumentException) { throw ActionException(e.message ?: "bad request") }
 
@@ -59,7 +74,18 @@ class WorkflowCapability(private val store: WorkflowStore) :
             full(w)
         },
         "create" to act { a -> guard { full(store.create(a.str("name"), steps(a["steps"]))) } },
-        "set" to act { a -> guard { full(store.set(a.str("name"), steps(a["steps"]))) } },
+        "set" to act { a -> guard {
+            val auto = (a["auto"] as? JsonObject)?.let { o ->
+                AutoRun((o["cron"] as? JsonPrimitive)?.content?.trim().orEmpty(), (o["enabled"] as? JsonPrimitive)?.content == "true")
+                    .also { r -> require(r.cron.isEmpty() || WorkflowStore.CRON.matches(r.cron)) { "not a schedule: \"${r.cron}\"" } }
+            }
+            full(store.set(a.str("name"), steps(a["steps"]), a["devices"]?.let(::uuids), auto))
+        } },
+        "schedule" to act { a -> guard {
+            val on = (a["enabled"] as? JsonPrimitive)?.content?.trim()?.lowercase()?.let { it == "true" || it == "on" || it == "yes" }
+            full(store.schedule(a.str("name"), a.strOrNull("cron").orEmpty(), on))
+        } },
+        "devices" to act { a -> guard { full(store.devices(a.str("name"), uuids(a["devices"]))) } },
         "add_step" to act { a -> guard { full(store.addStep(a.str("name"), step(a["step"]), a.int("at"))) } },
         "change_step" to act { a -> guard { full(store.changeStep(a.str("name"), a.need("number"), step(a["step"]))) } },
         "remove_step" to act { a -> guard { full(store.removeStep(a.str("name"), a.need("number"))) } },
