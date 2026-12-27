@@ -10,7 +10,7 @@ its actions through the proxy (`POST /clients/<uuid>/control`). Errors come back
 | `workflows.run` | `name` | as `get` (logged as a run); the brain then carries the lines out |
 | `workflows.create` | `name, steps` | as `get`; fails if the name is taken |
 | `workflows.set` | `name, steps, devices?, auto?` | as `get`; replaces the steps (and devices / auto when given), creates it if missing (Javy's editor) |
-| `workflows.schedule` | `name, cron, enabled?` | as `get`; `cron` = five fields ("0 8 * * 1-5"); `""` alone removes it, `""` + enabled switches the one it has |
+| `workflows.schedule` | `name, cron, enabled?, on?` | as `get`; `cron` = five fields ("0 8 * * 1-5"), or `on` = `start` (when the Jav starts) / `return` (when the owner is back after a while); `""` alone removes it, `""` + enabled switches the one it has |
 | `workflows.devices` | `name, devices` (uuids: a list or "a, b"; empty = any) | as `get` |
 | `workflows.add_step` | `name, step, at?` | as `get` (`at` 1-based, default: the end) |
 | `workflows.change_step` | `name, number, step` | as `get` |
@@ -31,6 +31,6 @@ The file `data_workflows/<name>.json` is `{name, steps, updatedAt, devices?, aut
 
 - `devices`: proxy uuids of the Javs that run it (owner). Empty = any Jav by hand, and none by its schedule. A Jav not in
   the list says so instead of running it.
-- `auto`: `{cron, enabled}`. Each brain checks the schedules every minute (local time) and runs the due ones that list
+- `auto`: `{cron, enabled, on}` (`on` "start" / "return" instead of a time). Each brain checks the schedules every minute (local time) and runs the due ones that list
   its own uuid. The brain turns the owner's words into the cron ("every weekday at 8") and says it back in words.
   A duplicate keeps the schedule, switched off.

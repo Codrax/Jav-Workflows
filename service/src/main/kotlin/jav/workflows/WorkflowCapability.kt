@@ -30,7 +30,8 @@ import kotlinx.serialization.json.intOrNull
  *   workflows.duplicate {name, to?}         → "<name> copy" when no new name is given
  *   workflows.delete {name}
  *   workflows.export {name}                 → {file name, text}: the brain saves it with filesystem.create on a device
- *   workflows.schedule {name, cron, enabled?} → runs by itself at the cron time ("" = no schedule); enabled false = kept, off
+ *   workflows.schedule {name, cron, enabled?, on?} → runs by itself at the cron time ("" = no schedule), or on "start" (the
+ *                                           Jav starts) / "return" (the owner is back after a while); enabled false = kept, off
  *   workflows.devices {name, devices}       → the Javs (uuids) that run it; empty = any
  * Every workflow carries `devices` and `auto` {cron, enabled}: the brains check the schedules every minute.
  */
@@ -40,7 +41,7 @@ class WorkflowCapability(private val store: WorkflowStore) :
 
     private fun extras(w: Workflow): List<Pair<String, Any?>> = listOf(
         "devices" to w.devices,
-        "auto" to w.auto?.let { a -> result("cron" to a.cron, "enabled" to a.enabled) },
+        "auto" to w.auto?.let { a -> result("cron" to a.cron, "enabled" to a.enabled, "on" to a.on) },
     )
     private fun summary(w: Workflow): JsonObject = result(*(listOf<Pair<String, Any?>>("name" to w.name, "steps" to w.steps.size) + extras(w)).toTypedArray())
     private fun full(w: Workflow): JsonObject = result(*(listOf<Pair<String, Any?>>(
@@ -76,14 +77,16 @@ class WorkflowCapability(private val store: WorkflowStore) :
         "create" to act { a -> guard { full(store.create(a.str("name"), steps(a["steps"]))) } },
         "set" to act { a -> guard {
             val auto = (a["auto"] as? JsonObject)?.let { o ->
-                AutoRun((o["cron"] as? JsonPrimitive)?.content?.trim().orEmpty(), (o["enabled"] as? JsonPrimitive)?.content == "true")
-                    .also { r -> require(r.cron.isEmpty() || WorkflowStore.CRON.matches(r.cron)) { "not a schedule: \"${r.cron}\"" } }
+                AutoRun((o["cron"] as? JsonPrimitive)?.content?.trim().orEmpty(), (o["enabled"] as? JsonPrimitive)?.content == "true",
+                    (o["on"] as? JsonPrimitive)?.content?.trim()?.lowercase().orEmpty())
+                    .also { r -> require(r.cron.isEmpty() || WorkflowStore.CRON.matches(r.cron)) { "not a schedule: \"${r.cron}\"" }
+                        require(r.on in WorkflowStore.TRIGGERS) { "on: start, return or nothing" } }
             }
             full(store.set(a.str("name"), steps(a["steps"]), a["devices"]?.let(::uuids), auto))
         } },
         "schedule" to act { a -> guard {
             val on = (a["enabled"] as? JsonPrimitive)?.content?.trim()?.lowercase()?.let { it == "true" || it == "on" || it == "yes" }
-            full(store.schedule(a.str("name"), a.strOrNull("cron").orEmpty(), on))
+            full(store.schedule(a.str("name"), a.strOrNull("cron").orEmpty(), on, a.strOrNull("on")))
         } },
         "devices" to act { a -> guard { full(store.devices(a.str("name"), uuids(a["devices"]))) } },
         "add_step" to act { a -> guard { full(store.addStep(a.str("name"), step(a["step"]), a.int("at"))) } },

@@ -53,6 +53,9 @@ class WorkflowStoreTest {
         val list = runBlocking { WorkflowCapability(s).actions.getValue("list")(JsonObject(emptyMap())) }
         val first = list["workflows"]!!.jsonArray.first() as JsonObject
         assertEquals(JsonPrimitive("0 8 * * 1-5"), (first["auto"] as JsonObject)["cron"])
+        assertEquals(AutoRun("", true, "return"), s.schedule("Morning", "", null, "return").auto, "a trigger instead of a time")
+        assertEquals(AutoRun("0 7 * * *", true, ""), s.schedule("Morning", "0 7 * * *", null).auto, "a time again")
+        assertFailsWith<IllegalArgumentException> { s.schedule("Morning", "", true, "lunch") }
     }
 
     @Test fun steps() {

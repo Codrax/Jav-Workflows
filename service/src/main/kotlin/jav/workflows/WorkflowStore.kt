@@ -63,7 +63,10 @@ data class Step(
  * the owner's words or Javy's schedule editor by the brain / app; [enabled] switches it on and off.
  */
 @Serializable
-data class AutoRun(val cron: String = "", val enabled: Boolean = false)
+data class AutoRun(val cron: String = "", val enabled: Boolean = false,
+                   /** What starts it instead of a time (owner): "start" = when the Jav starts (device on, app launched),
+                    *  "return" = when the owner comes back after a long time away; "" = the [cron] time. */
+                   val on: String = "")
 
 /**
  * [devices]: the Javs (proxy uuids) that run it, by hand or by its schedule (owner: "pick on which AI devices the
@@ -105,20 +108,24 @@ class WorkflowStore(private val dir: File, private val clock: () -> Long = Syste
         val was = old?.second?.steps.orEmpty().associateBy { it.describe().lowercase() }
         val kept = steps.map { s -> if (s.type == "text") was[s.text.replace(Regex("""^\d+\.\s*"""), "").trim().lowercase()] ?: s else s }
         val base = old?.second ?: Workflow(n)
-        return write(old?.first, base.copy(steps = kept, updatedAt = clock(), devices = devices ?: base.devices, auto = auto ?: base.auto))
+        val a = if (auto == null) base.auto else auto.takeIf { it.cron.isNotEmpty() || it.on.isNotEmpty() }
+        return write(old?.first, base.copy(steps = kept, updatedAt = clock(), devices = devices ?: base.devices, auto = a))
             .also { changed("saved \"${it.name}\" (${steps.size} steps)") }
     }
 
     /** The schedule: [cron] "" (and no [enabled]) = none. Switched on unless [enabled] says otherwise. */
-    @Synchronized fun schedule(name: String, cron: String, enabled: Boolean?): Workflow {
+    @Synchronized fun schedule(name: String, cron: String, enabled: Boolean?, on: String? = null): Workflow {
         val (f, w) = need(name)
         val c = cron.trim()
         require(c.isEmpty() || CRON.matches(c)) { "not a schedule: \"$cron\" (five cron fields, e.g. 0 8 * * 1-5)" }
-        // "" alone removes it; "" with enabled on / off switches the time it has.
-        val auto = if (c.isEmpty() && enabled == null) null else AutoRun(c.ifEmpty { w.auto?.cron.orEmpty() }, enabled ?: true)
-        require(auto == null || auto.cron.isNotEmpty()) { "\"${w.name}\" has no schedule yet: give one" }
+        val trig = on?.trim()?.lowercase() ?: if (c.isNotEmpty()) "" else w.auto?.on.orEmpty()
+        require(trig in TRIGGERS) { "on: start, return or nothing (a time)" }
+        // "" alone removes it; "" with enabled on / off switches the time (or trigger) it has.
+        val auto = if (c.isEmpty() && on == null && enabled == null) null
+            else AutoRun(if (trig.isNotEmpty()) "" else c.ifEmpty { w.auto?.cron.orEmpty() }, enabled ?: true, trig)
+        require(auto == null || auto.on.isNotEmpty() || auto.cron.isNotEmpty()) { "\"${w.name}\" has no schedule yet: give one" }
         return write(f, w.copy(auto = auto, updatedAt = clock())).also {
-            changed("\"${w.name}\": " + (auto?.let { a -> "runs at \"${a.cron}\"" + if (a.enabled) "" else " (off)" } ?: "no schedule"))
+            changed("\"${w.name}\": " + (auto?.let { a -> (if (a.on.isNotEmpty()) "runs on ${a.on}" else "runs at \"${a.cron}\"") + if (a.enabled) "" else " (off)" } ?: "no schedule"))
         }
     }
 
@@ -222,6 +229,7 @@ class WorkflowStore(private val dir: File, private val clock: () -> Long = Syste
 
     companion object {
         /** Five cron fields: digits, names, * , - / only (the brain checks the rest). */
+        val TRIGGERS = setOf("", "start", "return")
         val CRON = Regex("""^\s*[\w*,/-]+(\s+[\w*,/-]+){4}\s*$""")
 
         fun cleanName(name: String): String {
