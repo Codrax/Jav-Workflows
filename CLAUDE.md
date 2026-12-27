@@ -33,3 +33,6 @@ Depends on `../Jav-DCM` (includeBuild): it links to the proxy like a device (Dcm
   hand, none by schedule); the brains check every minute (Jav-Brain `Cron`, `Supervisor` schedule tick).
 - Release (like Jav-DCM / Jav-Knowledge): `:service:createDistributable`, tar as `jav-workflows-<v>-linux-x64.tar.gz`,
   `gh release create v<v>` (owner's OK each time). `JAV_VERSION` in service/build.gradle.kts.
+- **On / off** (owner, 2026-12-27: "if I disable them they are invisible to Jav and they won't auto run"): `Workflow.disabled`,
+  `workflows.enable {name, enabled}`. Off ones aren't in `list` / `get` unless `all: true` (Javy), `run` refuses them (no such
+  workflow), so the brains never see them and the schedule check (which reads `list`) never runs them.

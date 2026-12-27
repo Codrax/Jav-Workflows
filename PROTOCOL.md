@@ -8,6 +8,7 @@ its actions through the proxy (`POST /clients/<uuid>/control`). Errors come back
 | `workflows.list` | | `{workflows: [{name, steps, devices, auto?}]}` |
 | `workflows.get` | `name` | `{name, steps: [Step], lines: ["1. …"], updatedAt, devices, auto?}` |
 | `workflows.run` | `name` | as `get` (logged as a run); the brain then carries the lines out |
+| `workflows.enable` | `name, enabled` | switched off (`enabled: false`): left out of `list` / `get` unless `all: true`, `run` refuses it, never runs by itself |
 | `workflows.create` | `name, steps` | as `get`; fails if the name is taken |
 | `workflows.set` | `name, steps, devices?, auto?` | as `get`; replaces the steps (and devices / auto when given), creates it if missing (Javy's editor) |
 | `workflows.schedule` | `name, cron, enabled?, on?` | as `get`; `cron` = five fields ("0 8 * * 1-5"), or `on` = `start` (when the Jav starts) / `return` (when the owner is back after a while); `""` alone removes it, `""` + enabled switches the one it has |

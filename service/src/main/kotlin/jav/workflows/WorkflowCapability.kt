@@ -42,6 +42,7 @@ class WorkflowCapability(private val store: WorkflowStore) :
     private fun extras(w: Workflow): List<Pair<String, Any?>> = listOf(
         "devices" to w.devices,
         "auto" to w.auto?.let { a -> result("cron" to a.cron, "enabled" to a.enabled, "on" to a.on) },
+        "disabled" to w.disabled.takeIf { it },
     )
     private fun summary(w: Workflow): JsonObject = result(*(listOf<Pair<String, Any?>>("name" to w.name, "steps" to w.steps.size) + extras(w)).toTypedArray())
     private fun full(w: Workflow): JsonObject = result(*(listOf<Pair<String, Any?>>(
@@ -62,14 +63,16 @@ class WorkflowCapability(private val store: WorkflowStore) :
     private fun <T> guard(f: () -> T): T = try { f() } catch (e: IllegalArgumentException) { throw ActionException(e.message ?: "bad request") }
 
     override val actions = mapOf(
-        "list" to act { _ -> result("workflows" to store.all().map(::summary)) },
+        // Switched-off workflows are invisible to the brains (owner): only `all: true` (Javy's Workflows page) lists or gets them.
+        "list" to act { a -> result("workflows" to store.all().filter { !it.disabled || a.strOrNull("all") == "true" }.map(::summary)) },
         "get" to act { a ->
             val n = a.str("name")
-            full(store.find(n) ?: throw ActionException("no workflow called \"$n\"" + names()))
+            full(store.find(n)?.takeIf { !it.disabled || a.strOrNull("all") == "true" } ?: throw ActionException("no workflow called \"$n\"" + names()))
         },
+        "enable" to act { a -> guard { full(store.enable(a.str("name"), a.strOrNull("enabled")?.lowercase() !in setOf("false", "off", "no", "0"))) } },
         "run" to act { a ->
             val n = a.str("name")
-            val w = store.find(n) ?: throw ActionException("no workflow called \"$n\"" + names())
+            val w = store.find(n)?.takeIf { !it.disabled } ?: throw ActionException("no workflow called \"$n\"" + names())
             if (w.steps.isEmpty()) throw ActionException("\"${w.name}\" has no steps yet")
             store.changed("run \"${w.name}\"")
             full(w)
@@ -115,7 +118,7 @@ class WorkflowCapability(private val store: WorkflowStore) :
         },
     )
 
-    private fun names() = store.all().takeIf { it.isNotEmpty() }?.let { " (there are: ${it.joinToString { w -> w.name }})" }.orEmpty()
+    private fun names() = store.all().filter { !it.disabled }.takeIf { it.isNotEmpty() }?.let { " (there are: ${it.joinToString { w -> w.name }})" }.orEmpty()
 
     private fun JsonObject.int(k: String): Int? = (this[k] as? JsonPrimitive)?.let { it.intOrNull ?: it.content.trim().toIntOrNull() }
     private fun JsonObject.need(k: String): Int = int(k) ?: throw ActionException("missing number \"$k\"")

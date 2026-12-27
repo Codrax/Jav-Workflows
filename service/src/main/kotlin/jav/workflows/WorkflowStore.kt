@@ -74,7 +74,9 @@ data class AutoRun(val cron: String = "", val enabled: Boolean = false,
  */
 @Serializable
 data class Workflow(val name: String, val steps: List<Step> = emptyList(), val updatedAt: Long = 0,
-                    val devices: List<String> = emptyList(), val auto: AutoRun? = null)
+                    val devices: List<String> = emptyList(), val auto: AutoRun? = null,
+                    /** Switched off (owner, 2026-12-27: "invisible to Jav and they won't auto run"): only Javy's list shows it. */
+                    val disabled: Boolean = false)
 
 /**
  * The owner's workflows: `data_workflows/<name>.json`, one file each, hand-editable (re-read when changed). Names are
@@ -130,6 +132,12 @@ class WorkflowStore(private val dir: File, private val clock: () -> Long = Syste
     }
 
     /** The Javs (uuids) that run it; empty = any. */
+    /** On / off (owner): an off workflow isn't listed to the brains, can't run and never runs by itself. */
+    @Synchronized fun enable(name: String, on: Boolean): Workflow {
+        val (f, w) = need(name)
+        return write(f, w.copy(disabled = !on, updatedAt = clock())).also { changed("\"${w.name}\": switched ${if (on) "on" else "off"}") }
+    }
+
     @Synchronized fun devices(name: String, uuids: List<String>): Workflow {
         val (f, w) = need(name)
         val list = uuids.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
